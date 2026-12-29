@@ -23,7 +23,7 @@ jobs:
           blood test
           blood check
           blood lint
-          blood build -o aorta
+          blood build aorta_cli.main -o aorta
           ./aorta --version
           ./aorta routes
           ./aorta openapi -o /tmp/aorta-openapi.json

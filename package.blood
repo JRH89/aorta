@@ -1,5 +1,5 @@
 Package {
     name: "aorta"
-    version: "1.0.0"
-    entry: "aorta.main"
+    version: "1.0.1"
+    caps: []
 }

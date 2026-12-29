@@ -38,7 +38,7 @@ jobs:
           blood test
           blood check
           blood lint
-          blood build -o aorta
+          blood build aorta_cli.main -o aorta
           ./aorta --version
           tar -czf "aorta-linux-x86_64.tar.gz" aorta
 
@@ -68,7 +68,7 @@ jobs:
           blood test
           blood check
           blood lint
-          blood build -o aorta
+          blood build aorta_cli.main -o aorta
           ./aorta --version
           tar -czf "aorta-macos-arm64.tar.gz" aorta
 

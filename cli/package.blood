@@ -1,0 +1,6 @@
+Package {
+    name: "aorta_cli"
+    version: "1.0.1"
+    entry: "aorta_cli.main"
+    deps: [Dep { name: "aorta" }]
+}

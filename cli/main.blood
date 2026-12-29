@@ -1,4 +1,4 @@
-namespace aorta
+namespace aorta_cli
 
 @derive(Copy, Eq)
 priv enum Cmd {
@@ -22,7 +22,7 @@ priv struct CliArgs {
 
 priv fn help_text() -> str {
     let out = std.bytes.Bytes.with_capacity(1200)
-    out.push_str("aorta v$VERSION — Pure-Blood HTTP Router, Middleware & OpenAPI 3.1 Framework\n\n")
+    out.push_str("aorta v${aorta.VERSION} — Pure-Blood HTTP Router, Middleware & OpenAPI 3.1 Framework\n\n")
     out.push_str("USAGE:\n")
     out.push_str("  aorta routes                       Print registered route table\n")
     out.push_str("  aorta openapi [-o openapi.json]    Emit OpenAPI 3.1.0 JSON spec\n")
@@ -38,7 +38,7 @@ priv fn help_text() -> str {
     out.to_str() ?? ""
 }
 
-priv fn parse_cli(args: [str]) -> CliArgs fails { AortaError } {
+priv fn parse_cli(args: [str]) -> CliArgs fails { aorta.AortaError } {
     let out = CliArgs {}
     if args.len() == 0 { return out }
     let first = args[0]
@@ -50,7 +50,7 @@ priv fn parse_cli(args: [str]) -> CliArgs fails { AortaError } {
     else if first == "mcp" { out.cmd = .Mcp; return out }
     else if first == "help" || first == "-h" || first == "--help" { out.cmd = .Help; return out }
     else if first == "version" || first == "-V" || first == "--version" { out.cmd = .Version; return out }
-    else { fail AortaError { message: "unknown command '$first' (try `aorta --help`)" } }
+    else { fail aorta.AortaError { message: "unknown command '$first' (try `aorta --help`)" } }
 
     let pos: u64 = 0
     let i: u64 = 1
@@ -60,14 +60,14 @@ priv fn parse_cli(args: [str]) -> CliArgs fails { AortaError } {
         else if a == "-V" || a == "--version" { out.cmd = .Version; return out }
         else if a == "-o" || a == "--out" {
             i += 1
-            if i >= args.len() { fail AortaError { message: "$a requires a file path" } }
+            if i >= args.len() { fail aorta.AortaError { message: "$a requires a file path" } }
             out.out_path = args[i].clone()
         } else if a == "--body" {
             i += 1
-            if i >= args.len() { fail AortaError { message: "--body requires a value" } }
+            if i >= args.len() { fail aorta.AortaError { message: "--body requires a value" } }
             out.body = args[i].clone()
         } else if a.starts_with("-") {
-            fail AortaError { message: "unknown option '$a'" }
+            fail aorta.AortaError { message: "unknown option '$a'" }
         } else {
             if pos == 0 { out.method_str = a.clone() }
             else if pos == 1 { out.path = a.clone() }
@@ -104,41 +104,41 @@ priv fn emit_text(content: str, out_path: str) -> u8 needs { std.sys.Fs, std.sys
 priv fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let raw_args = std.os.args()
     let cli = parse_cli(raw_args.view_of()) catch {
-        AortaError { message } => {
+        aorta.AortaError { message } => {
             std.sys.Stdio.eprintln("aorta: error: $message")
             return 2
         }
     }
 
-    let app = demo_app()
+    let app = aorta.demo_app()
     match cli.cmd {
         .Help => { write_stdout(help_text()); return 0 }
-        .Version => { write_stdout("aorta $VERSION\n"); return 0 }
+        .Version => { write_stdout("aorta ${aorta.VERSION}\n"); return 0 }
         .Mcp => return run_mcp_server()
         .Routes => {
             let buf = std.bytes.Bytes.with_capacity(512)
-            buf.push_str("aorta v$VERSION — ${app.config.title} (${app.routes.len()} routes + /openapi.json + /docs)\n\n")
+            buf.push_str("aorta v${aorta.VERSION} — ${app.config.title} (${app.routes.len()} routes + /openapi.json + /docs)\n\n")
             for r in app.routes {
-                buf.push_str("  ${method_str(r.method)}\t${r.pattern}\t[${r.meta.tag}] ${r.meta.summary}\n")
+                buf.push_str("  ${aorta.method_str(r.method)}\t${r.pattern}\t[${r.meta.tag}] ${r.meta.summary}\n")
             }
             buf.push_str("  GET\t/openapi.json\t[openapi] Auto-generated OpenAPI 3.1.0 spec\n")
             buf.push_str("  GET\t/docs\t[openapi] Interactive dark-obsidian API explorer\n")
             write_stdout(buf.to_str() ?? "")
             return 0
         }
-        .OpenApi => return emit_text(generate_openapi_json(app), cli.out_path)
-        .Docs => return emit_text(generate_docs_html(app), cli.out_path)
+        .OpenApi => return emit_text(aorta.generate_openapi_json(app), cli.out_path)
+        .Docs => return emit_text(aorta.generate_docs_html(app), cli.out_path)
         .TestReq => {
-            let m = parse_method(cli.method_str) catch {
-                AortaError { message } => { std.sys.Stdio.eprintln("aorta: error: $message"); return 2 }
+            let m = aorta.parse_method(cli.method_str) catch {
+                aorta.AortaError { message } => { std.sys.Stdio.eprintln("aorta: error: $message"); return 2 }
             }
             let qpos = cli.path.find("?") ?? cli.path.len()
-            let path = if qpos < cli.path.len() { slice_str(cli.path, 0, qpos) } else { cli.path.clone() }
-            let raw_query = if qpos + 1 < cli.path.len() { slice_str(cli.path, qpos + 1, cli.path.len()) } else { "" }
-            let req = Request { method: m, path, raw_query, body: cli.body }
-            let res = dispatch(app, req, demo_handler)
-            write_stdout("${format_access_log(req, res)}\n\n")
-            write_stdout(serialize_http_response(res))
+            let path = if qpos < cli.path.len() { aorta.slice_str(cli.path, 0, qpos) } else { cli.path.clone() }
+            let raw_query = if qpos + 1 < cli.path.len() { aorta.slice_str(cli.path, qpos + 1, cli.path.len()) } else { "" }
+            let req = aorta.Request { method: m, path, raw_query, body: cli.body }
+            let res = aorta.dispatch(app, req, aorta.demo_handler)
+            write_stdout("${aorta.format_access_log(req, res)}\n\n")
+            write_stdout(aorta.serialize_http_response(res))
             write_stdout("\n")
             return 0
         }
@@ -149,11 +149,11 @@ priv fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
             let raw_str = raw_bytes.to_str() catch {
                 std.Malformed { .. } => { std.sys.Stdio.eprintln("aorta: stdin is not valid UTF-8"); return 2 }
             }
-            let req = parse_http_request(raw_str) catch {
-                AortaError { message } => { std.sys.Stdio.eprintln("aorta: error: $message"); return 2 }
+            let req = aorta.parse_http_request(raw_str) catch {
+                aorta.AortaError { message } => { std.sys.Stdio.eprintln("aorta: error: $message"); return 2 }
             }
-            let res = dispatch(app, req, demo_handler)
-            write_stdout(serialize_http_response(res))
+            let res = aorta.dispatch(app, req, aorta.demo_handler)
+            write_stdout(aorta.serialize_http_response(res))
             return 0
         }
     }

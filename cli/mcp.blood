@@ -1,4 +1,4 @@
-namespace aorta
+namespace aorta_cli
 
 priv fn extract_id(cur: std.json.Cursor) -> str {
     let opt_res = try cur.opt_field("id")
@@ -57,7 +57,7 @@ pub fn handle_mcp_request(line: str) -> Option<str> {
     if method == "notifications/initialized" || method == "notifications/cancelled" { return .None }
     if method == "ping" { return .Some(rpc_ok(id_raw, "{}")) }
     if method == "initialize" {
-        return .Some(rpc_ok(id_raw, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"aorta\",\"version\":\"$VERSION\"}}"))
+        return .Some(rpc_ok(id_raw, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"aorta\",\"version\":\"${aorta.VERSION}\"}}"))
     }
     if method == "tools/list" {
         let tools = "{\"tools\":[{\"name\":\"aorta_openapi\",\"description\":\"Generate the OpenAPI 3.1.0 JSON spec for the Aorta showcase API.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"aorta_test_request\",\"description\":\"Dispatch an in-memory HTTP request through Aorta's router and middleware pipeline and return the serialized HTTP/1.1 response.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"method\":{\"type\":\"string\",\"description\":\"HTTP method (GET, POST, DELETE, OPTIONS)\"},\"path\":{\"type\":\"string\",\"description\":\"Request path with optional ?query\"},\"body\":{\"type\":\"string\"}},\"required\":[\"method\",\"path\"]}}]}"
@@ -69,24 +69,24 @@ pub fn handle_mcp_request(line: str) -> Option<str> {
         }
         let name = params.str_or("name", "") ?? ""
         let args = (try params.opt_field("arguments")).ok() ?? .None
-        let app = demo_app()
+        let app = aorta.demo_app()
 
         if name == "aorta_openapi" {
-            return .Some(mcp_tool_result(id_raw, generate_openapi_json(app), false))
+            return .Some(mcp_tool_result(id_raw, aorta.generate_openapi_json(app), false))
         }
         if name == "aorta_test_request" {
             let m_raw = match args { .Some(a) => a.str_or("method", "GET") ?? "GET", .None => "GET" }
             let target = match args { .Some(a) => a.str_or("path", "/health") ?? "/health", .None => "/health" }
             let body = match args { .Some(a) => a.str_or("body", "") ?? "", .None => "" }
-            let m = parse_method(m_raw) catch {
-                AortaError { message } => return .Some(mcp_tool_result(id_raw, message, true))
+            let m = aorta.parse_method(m_raw) catch {
+                aorta.AortaError { message } => return .Some(mcp_tool_result(id_raw, message, true))
             }
             let qpos = target.find("?") ?? target.len()
-            let path = if qpos < target.len() { slice_str(target, 0, qpos) } else { target.clone() }
-            let raw_query = if qpos + 1 < target.len() { slice_str(target, qpos + 1, target.len()) } else { "" }
-            let req = Request { method: m, path, raw_query, body }
-            let res = dispatch(app, req, demo_handler)
-            return .Some(mcp_tool_result(id_raw, serialize_http_response(res), false))
+            let path = if qpos < target.len() { aorta.slice_str(target, 0, qpos) } else { target.clone() }
+            let raw_query = if qpos + 1 < target.len() { aorta.slice_str(target, qpos + 1, target.len()) } else { "" }
+            let req = aorta.Request { method: m, path, raw_query, body }
+            let res = aorta.dispatch(app, req, aorta.demo_handler)
+            return .Some(mcp_tool_result(id_raw, aorta.serialize_http_response(res), false))
         }
         return .Some(rpc_err(id_raw, -32601, "unknown tool: $name"))
     }
@@ -106,8 +106,8 @@ pub fn run_mcp_server() -> u8 needs { std.sys.Stdio } {
         while true {
             let nl = buf.find("\n") ?? buf.len()
             if nl >= buf.len() { break }
-            let line = slice_str(buf, 0, nl)
-            buf = slice_str(buf, nl + 1, buf.len())
+            let line = aorta.slice_str(buf, 0, nl)
+            buf = aorta.slice_str(buf, nl + 1, buf.len())
             if handle_mcp_request(line) is .Some(resp) {
                 let raw = std.bytes.of_str(resp)
                 if (try std.sys.Stdio.write_out(raw.view_of())).is_err() {

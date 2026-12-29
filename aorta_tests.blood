@@ -14,6 +14,22 @@ test "pattern matching supports static, :param, and *wildcard routes" {
     }
 
     assert(match_pattern("/api/v1/packages/:name", "/api/v1/other").is_none())
+
+    // Edge cases caught by lancet mutation testing
+    let segs = split_segments("//api//v1//")
+    assert(segs.len() == 2 && segs[0] == "api" && segs[1] == "v1")
+
+    let anon_wild = match_pattern("/files/*", "/files/a/b.txt")
+    assert(anon_wild.is_some())
+    if anon_wild is .Some(p) { assert(p.len() == 0) }
+
+    let g = App {}
+    add_grouped_route(mut g, "/api/", RouteDef { method: .Get, pattern: "/v1", handler_id: "h1" })
+    add_grouped_route(mut g, "api", RouteDef { method: .Get, pattern: "v2", handler_id: "h2" })
+    add_grouped_route(mut g, "/api", RouteDef { method: .Get, pattern: "/v3", handler_id: "h3" })
+    assert(g.routes[0].pattern == "/api/v1")
+    assert(g.routes[1].pattern == "api/v2")
+    assert(g.routes[2].pattern == "/api/v3")
 }
 
 test "query string parsing and URL decoding" {
