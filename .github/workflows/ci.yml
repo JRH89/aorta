@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh -o install.sh
+          sh install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Test, check, lint, and build aorta
+        run: |
+          blood --version
+          blood test
+          blood check
+          blood lint
+          blood build -o aorta
+          ./aorta --version
+          ./aorta routes
+          ./aorta openapi -o /tmp/aorta-openapi.json
+          python3 -c 'import json; d=json.load(open("/tmp/aorta-openapi.json")); assert d["openapi"] == "3.1.0"'

@@ -1,0 +1,83 @@
+namespace aorta
+
+/// Builds a realistic showcase Blood Package Registry API demonstrating routing, groups, CORS, auth, and OpenAPI 3.1.
+pub fn demo_app() -> App {
+    let app = App {
+        config: AppConfig {
+            title: "Blood Package Registry API"
+            api_version: "1.0.0"
+            description: "Reference REST API built with aorta (pure Blood router, middleware & OpenAPI 3.1)"
+            server_url: "https://api.blood.example"
+            cors: CorsConfig { enabled: true }
+            auth: AuthConfig { enabled: false }
+            security_headers: true
+            enable_openapi: true
+        }
+    }
+
+    add_route(mut app, RouteDef {
+        method: .Get
+        pattern: "/health"
+        handler_id: "health"
+        meta: RouteMeta { summary: "Service health probe", tag: "system" }
+    })
+    add_grouped_route(mut app, "/api/v1", RouteDef {
+        method: .Get
+        pattern: "/packages"
+        handler_id: "list_packages"
+        meta: RouteMeta { summary: "List Blood packages (supports ?category= and ?q=)", tag: "packages" }
+    })
+    add_grouped_route(mut app, "/api/v1", RouteDef {
+        method: .Get
+        pattern: "/packages/:name"
+        handler_id: "get_package"
+        meta: RouteMeta { summary: "Fetch package metadata by name", tag: "packages" }
+    })
+    add_grouped_route(mut app, "/api/v1", RouteDef {
+        method: .Post
+        pattern: "/packages"
+        handler_id: "publish_package"
+        meta: RouteMeta { summary: "Register a new Blood package entry", tag: "packages" }
+    })
+    add_grouped_route(mut app, "/api/v1", RouteDef {
+        method: .Delete
+        pattern: "/packages/:name"
+        handler_id: "delete_package"
+        meta: RouteMeta { summary: "Remove a package entry by name", tag: "packages" }
+    })
+    add_route(mut app, RouteDef {
+        method: .Get
+        pattern: "/static/*filepath"
+        handler_id: "serve_static"
+        meta: RouteMeta { summary: "Serve static asset by wildcard path", tag: "assets", response_type: "text/plain" }
+    })
+
+    app
+}
+
+/// Handler implementation for `demo_app()`.
+pub fn demo_handler(handler_id: str, req: Request) -> Response {
+    if handler_id == "health" {
+        return res_json(200, "{\"status\":\"ok\",\"router\":\"aorta\",\"version\":\"$VERSION\"}")
+    }
+    if handler_id == "list_packages" {
+        let q = req.query.lookup("q") ?? ""
+        return res_json(200, "{\"packages\":[\"lancet\",\"vein\",\"serum\",\"bloodbank\",\"ekg\",\"aorta\"],\"query\":\"$q\"}")
+    }
+    if handler_id == "get_package" {
+        let name = req.params.lookup("name") ?? ""
+        return res_json(200, "{\"name\":\"$name\",\"language\":\"Blood\",\"deps\":0}")
+    }
+    if handler_id == "publish_package" {
+        return res_json(201, "{\"published\":true,\"bytes\":${req.body.len()}}")
+    }
+    if handler_id == "delete_package" {
+        let name = req.params.lookup("name") ?? ""
+        return res_json(200, "{\"deleted\":\"$name\"}")
+    }
+    if handler_id == "serve_static" {
+        let fp = req.params.lookup("filepath") ?? ""
+        return res_text(200, "static asset: $fp")
+    }
+    res_error(404, "unknown handler: $handler_id")
+}

@@ -1,0 +1,155 @@
+namespace aorta
+
+/// Converts an Aorta pattern (`/packages/:name/*file`) to OpenAPI path syntax (`/packages/{name}/{file}`).
+pub fn to_openapi_path(pattern: str) -> str {
+    let segs = split_segments(pattern)
+    if segs.is_empty() { return "/" }
+    let out = std.bytes.Bytes.with_capacity(pattern.len() + 8)
+    for s in segs {
+        out.push_byte('/')
+        if s.starts_with(":") || s.starts_with("*") {
+            let name = slice_str(s, 1, s.len())
+            out.push_byte('{')
+            out.push_str(name)
+            out.push_byte('}')
+        } else {
+            out.push_str(s)
+        }
+    }
+    out.to_str() ?? "/"
+}
+
+/// Extracts named path parameter names (`:id`, `*path`) from a route pattern.
+pub fn extract_path_params(pattern: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in split_segments(pattern) {
+        if s.starts_with(":") || s.starts_with("*") {
+            let name = slice_str(s, 1, s.len())
+            if !name.is_empty() { out.push(name) }
+        }
+    }
+    out
+}
+
+priv fn push_json_field(mut out: std.bytes.Bytes, key: str, val: str, comma: bool) {
+    if comma { out.push_byte(',') }
+    std.json.push_str(mut out, key)
+    out.push_byte(':')
+    std.json.push_str(mut out, val)
+}
+
+/// Generates a valid OpenAPI 3.1.0 JSON specification from all routes registered on `app`.
+pub fn generate_openapi_json(app: App) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("{\"openapi\":\"3.1.0\",\"info\":{")
+    push_json_field(mut out, "title", app.config.title, false)
+    push_json_field(mut out, "version", app.config.api_version, true)
+    push_json_field(mut out, "description", app.config.description, true)
+    out.push_str("},\"servers\":[{\"url\":")
+    std.json.push_str(mut out, app.config.server_url)
+    out.push_str("}],\"paths\":{")
+
+    // Group route indices by OpenAPI path preserving registration order
+    let unique_paths: Vec<str> = []
+    for r in app.routes {
+        let op = to_openapi_path(r.pattern)
+        if !unique_paths.contains(op) {
+            unique_paths.push(op)
+        }
+    }
+
+    for pi in 0..unique_paths.len() {
+        let op = unique_paths[pi]
+        if pi > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, op)
+        out.push_str(":{")
+
+        let first_op = true
+        for r in app.routes {
+            if to_openapi_path(r.pattern) != op { continue }
+            if !first_op { out.push_byte(',') }
+            first_op = false
+
+            std.json.push_str(mut out, method_lower(r.method))
+            out.push_str(":{")
+            push_json_field(mut out, "operationId", r.handler_id, false)
+            let summary = if r.meta.summary.is_empty() { "${method_str(r.method)} $op" } else { r.meta.summary.clone() }
+            push_json_field(mut out, "summary", summary, true)
+            if !r.meta.description.is_empty() {
+                push_json_field(mut out, "description", r.meta.description, true)
+            }
+            out.push_str(",\"tags\":[")
+            std.json.push_str(mut out, r.meta.tag)
+            out.push_byte(']')
+            if r.meta.deprecated {
+                out.push_str(",\"deprecated\":true")
+            }
+
+            let pparams = extract_path_params(r.pattern)
+            if !pparams.is_empty() {
+                out.push_str(",\"parameters\":[")
+                for idx in 0..pparams.len() {
+                    if idx > 0 { out.push_byte(',') }
+                    out.push_str("{\"name\":")
+                    std.json.push_str(mut out, pparams[idx])
+                    out.push_str(",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\"}}")
+                }
+                out.push_byte(']')
+            }
+
+            out.push_str(",\"responses\":{\"200\":{\"description\":\"Success\",\"content\":{")
+            std.json.push_str(mut out, r.meta.response_type)
+            out.push_str(":{\"schema\":{\"type\":\"object\"}}}}}}")
+        }
+        out.push_byte('}')
+    }
+
+    out.push_str("}}")
+    let compact = out.to_str() ?? "{}"
+    std.json.format_pretty(compact) ?? compact
+}
+
+priv fn html_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8)
+    let bytes = std.bytes.of_str(s)
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == 38 { out.push_str("&amp;") }
+        else if b == 60 { out.push_str("&lt;") }
+        else if b == 62 { out.push_str("&gt;") }
+        else if b == 34 { out.push_str("&quot;") }
+        else { out.push_byte(b) }
+    }
+    out.to_str() ?? ""
+}
+
+/// Generates a self-contained dark-obsidian interactive OpenAPI 3.1 Docs Explorer (`GET /docs`).
+pub fn generate_docs_html(app: App) -> str {
+    let out = std.bytes.Bytes.with_capacity(6144)
+    out.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
+    out.push_str("<title>${html_escape(app.config.title)} — Aorta OpenAPI Docs</title>\n")
+    out.push_str("<style>:root{--bg:#08080c;--card:#111118;--border:#232333;--crimson:#e11d48;--emerald:#10b981;--cyan:#22d3ee;--amber:#f59e0b;--text:#fafafa;--muted:#9ca3af;}\n")
+    out.push_str("*{box-sizing:border-box;margin:0;padding:0;}body{background:var(--bg);color:var(--text);font:14px/1.6 Inter,system-ui,sans-serif;padding:32px 20px;}\n")
+    out.push_str(".wrap{max-width:960px;margin:0 auto;}.hdr{border-bottom:1px solid var(--border);padding-bottom:20px;margin-bottom:24px;display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;}\n")
+    out.push_str("h1{font-size:28px;font-weight:800;letter-spacing:-0.02em;}.sub{color:var(--muted);margin-top:4px;}\n")
+    out.push_str(".pill{font:700 12px ui-monospace,monospace;padding:4px 10px;border-radius:999px;background:rgba(225,29,72,0.16);color:#fb7185;border:1px solid rgba(225,29,72,0.4);text-decoration:none;}\n")
+    out.push_str(".route{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:12px;}\n")
+    out.push_str(".r-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}.m{font:800 11px ui-monospace,monospace;padding:3px 9px;border-radius:6px;min-width:62px;text-align:center;}\n")
+    out.push_str(".m-GET{background:rgba(16,185,129,0.18);color:var(--emerald);}.m-POST{background:rgba(34,211,238,0.18);color:var(--cyan);}.m-PUT,.m-PATCH{background:rgba(245,158,11,0.18);color:var(--amber);}.m-DELETE{background:rgba(225,29,72,0.22);color:#fb7185;}\n")
+    out.push_str(".path{font:700 14px ui-monospace,monospace;color:var(--text);}.tag{margin-left:auto;font:600 11px ui-monospace,monospace;color:var(--muted);}\n")
+    out.push_str(".desc{color:var(--muted);margin-top:8px;font-size:13px;}.curl{margin-top:10px;background:#0a0a0f;border:1px solid var(--border);border-radius:8px;padding:8px 12px;font:12px ui-monospace,monospace;color:#d4d4d8;overflow-x:auto;}\n")
+    out.push_str("</style></head><body><div class=\"wrap\"><div class=\"hdr\"><div><h1>${html_escape(app.config.title)}</h1><div class=\"sub\">${html_escape(app.config.description)} · v${html_escape(app.config.api_version)}</div></div>\n")
+    out.push_str("<a class=\"pill\" href=\"/openapi.json\">OpenAPI 3.1 JSON ↗</a></div>\n")
+
+    for r in app.routes {
+        let ms = method_str(r.method)
+        let op = to_openapi_path(r.pattern)
+        let summary = if r.meta.summary.is_empty() { r.handler_id.clone() } else { r.meta.summary.clone() }
+        out.push_str("<div class=\"route\"><div class=\"r-top\"><span class=\"m m-$ms\">$ms</span><span class=\"path\">${html_escape(op)}</span><span class=\"tag\">${html_escape(r.meta.tag)}</span></div>\n")
+        out.push_str("<div class=\"desc\">${html_escape(summary)}</div>\n")
+        out.push_str("<div class=\"curl\">curl -X $ms ${html_escape(app.config.server_url)}${html_escape(op)}</div></div>\n")
+    }
+
+    out.push_str("</div></body></html>\n")
+    out.to_str() ?? ""
+}

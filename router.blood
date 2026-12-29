@@ -1,0 +1,169 @@
+namespace aorta
+
+pub struct RouteMatch {
+    pub handler_id: str
+    pub pattern: str
+    pub params: Map<str, str>
+}
+
+pub enum MatchResult {
+    Found { matched: RouteMatch }
+    MethodNotAllowed { allowed: Vec<str> }
+    NotFound
+}
+
+/// Splits a URL path into non-empty segments (e.g. `"/api/v1/users"` -> `["api", "v1", "users"]`).
+pub fn split_segments(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for seg in path.split("/") {
+        let t = seg.trim()
+        if !t.is_empty() { out.push(t) }
+    }
+    out
+}
+
+/// Matches a route pattern (supporting `:param` and `*wildcard`) against a request path.
+pub fn match_pattern(pattern: str, path: str) -> Option<Map<str, str>> {
+    let p_segs = split_segments(pattern)
+    let r_segs = split_segments(path)
+    let params: Map<str, str> = Map.new()
+
+    let pi: u64 = 0
+    while pi < p_segs.len() {
+        let p = p_segs[pi]
+        if p.starts_with("*") {
+            let key = slice_str(p, 1, p.len())
+            let rest: Vec<str> = []
+            let ri = pi
+            while ri < r_segs.len() {
+                rest.push(r_segs[ri].clone())
+                ri += 1
+            }
+            if !key.is_empty() {
+                params.insert(key, std.text.join(rest, "/"))
+            }
+            return .Some(params)
+        }
+        if pi >= r_segs.len() { return .None }
+        let r = r_segs[pi]
+        if p.starts_with(":") {
+            let key = slice_str(p, 1, p.len())
+            params.insert(key, url_decode(r))
+        } else if p != r {
+            return .None
+        }
+        pi += 1
+    }
+
+    if p_segs.len() != r_segs.len() { return .None }
+    .Some(params)
+}
+
+/// Registers a route on `app`.
+pub fn add_route(mut app: App, route: RouteDef) {
+    app.routes.push(route.clone())
+}
+
+/// Registers a route under a shared prefix (e.g. `"/api/v1"` + `"/packages/:name"`).
+pub fn add_grouped_route(mut app: App, prefix: str, route: RouteDef) {
+    let p = prefix.trim()
+    let r = route.pattern.trim()
+    let joined = if p.ends_with("/") && r.starts_with("/") {
+        "${slice_str(p, 0, p.len() - 1)}$r"
+    } else if !p.ends_with("/") && !r.starts_with("/") {
+        "$p/$r"
+    } else {
+        "$p$r"
+    }
+    app.routes.push(RouteDef {
+        method: route.method
+        pattern: joined
+        handler_id: route.handler_id.clone()
+        meta: route.meta.clone()
+    })
+}
+
+/// Resolves an HTTP method + path against `app.routes`, distinguishing `405 Method Not Allowed` from `404`.
+pub fn resolve_route(app: App, method: Method, path: str) -> MatchResult {
+    let allowed: Vec<str> = []
+    for r in app.routes {
+        if match_pattern(r.pattern, path) is .Some(params) {
+            if r.method == method {
+                return .Found {
+                    matched: RouteMatch {
+                        handler_id: r.handler_id.clone()
+                        pattern: r.pattern.clone()
+                        params
+                    }
+                }
+            }
+            let ms = method_str(r.method)
+            if !allowed.contains(ms) {
+                allowed.push(ms)
+            }
+        }
+    }
+    if !allowed.is_empty() {
+        return .MethodNotAllowed { allowed }
+    }
+    .NotFound
+}
+
+/// Dispatches a `Request` through CORS, Auth, built-in `/openapi.json` & `/docs`, routing, and security headers.
+pub fn dispatch(app: App, req_in: Request, handler: (str, Request) -> Response) -> Response {
+    let req = req_in.clone()
+    if req.query.len() == 0 && !req.raw_query.is_empty() {
+        req.query = parse_query_string(req.raw_query)
+    }
+
+    // 1. CORS preflight
+    if req.method == .Options && app.config.cors.enabled {
+        let res = res_no_content()
+        apply_cors_headers(mut res, app.config.cors)
+        if app.config.security_headers { apply_security_headers(mut res) }
+        return res
+    }
+
+    // 2. Auth middleware
+    if check_auth(req, app.config.auth) is .Some(unauth) {
+        let res = unauth
+        apply_cors_headers(mut res, app.config.cors)
+        if app.config.security_headers { apply_security_headers(mut res) }
+        return res
+    }
+
+    // 3. Built-in OpenAPI 3.1 JSON & Interactive Docs UI
+    if app.config.enable_openapi && req.method == .Get {
+        if req.path == "/openapi.json" {
+            let res = res_json(200, generate_openapi_json(app))
+            apply_cors_headers(mut res, app.config.cors)
+            if app.config.security_headers { apply_security_headers(mut res) }
+            return res
+        }
+        if req.path == "/docs" {
+            let res = res_html(200, generate_docs_html(app))
+            apply_cors_headers(mut res, app.config.cors)
+            if app.config.security_headers { apply_security_headers(mut res) }
+            return res
+        }
+    }
+
+    // 4. Route dispatch
+    let res = match resolve_route(app, req.method, req.path) {
+        .Found { matched } => {
+            req.params = matched.params
+            handler(matched.handler_id, req)
+        }
+        .MethodNotAllowed { allowed } => {
+            let r = res_error(405, "method ${method_str(req.method)} not allowed for ${req.path}")
+            r.headers.insert("allow", std.text.join(allowed, ", "))
+            r
+        }
+        .NotFound => res_error(404, "no route matches ${method_str(req.method)} ${req.path}")
+    }
+
+    // 5. Post-middleware (CORS + security headers)
+    apply_cors_headers(mut res, app.config.cors)
+    if app.config.security_headers { apply_security_headers(mut res) }
+    res
+}

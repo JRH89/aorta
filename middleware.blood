@@ -1,0 +1,105 @@
+namespace aorta
+
+/// Applies configured security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `X-Powered-By`).
+pub fn apply_security_headers(mut res: Response) {
+    res.headers.insert("x-content-type-options", "nosniff")
+    res.headers.insert("x-frame-options", "DENY")
+    res.headers.insert("referrer-policy", "no-referrer")
+    res.headers.insert("x-powered-by", "aorta/$VERSION")
+}
+
+/// Applies configured CORS headers to a response.
+pub fn apply_cors_headers(mut res: Response, cors: CorsConfig) {
+    if !cors.enabled { return }
+    res.headers.insert("access-control-allow-origin", cors.allow_origin.clone())
+    res.headers.insert("access-control-allow-methods", cors.allow_methods.clone())
+    res.headers.insert("access-control-allow-headers", cors.allow_headers.clone())
+}
+
+/// Checks Bearer token auth if enabled on `cfg`; returns `.Some(401 Response)` if rejected.
+pub fn check_auth(req: Request, auth: AuthConfig) -> Option<Response> {
+    if !auth.enabled || auth.bearer_token.is_empty() { return .None }
+    for prefix in auth.exempt_prefixes {
+        if req.path == prefix || req.path.starts_with("$prefix/") {
+            return .None
+        }
+    }
+    let expected = "Bearer ${auth.bearer_token}"
+    if req.headers.lookup("authorization") is .Some(val) {
+        if val.trim() == expected {
+            return .None
+        }
+    }
+    let res = res_error(401, "missing or invalid Bearer token")
+    res.headers.insert("www-authenticate", "Bearer")
+    .Some(res)
+}
+
+/// Parses a raw HTTP/1.1 request wire message into a typed `Request`.
+pub fn parse_http_request(raw: str) -> Request fails { AortaError } {
+    let sep = raw.find("\r\n\r\n") ?? raw.len()
+    let head = if sep < raw.len() { slice_str(raw, 0, sep) } else { raw.clone() }
+    let body = if sep + 4 <= raw.len() { slice_str(raw, sep + 4, raw.len()) } else { "" }
+
+    let lines = head.lines()
+    if lines.is_empty() {
+        fail AortaError { message: "empty HTTP request" }
+    }
+    let req_line = lines[0].trim()
+    let parts = req_line.split(" ")
+    if parts.len() < 2 {
+        fail AortaError { message: "malformed HTTP request line: '$req_line'" }
+    }
+    let method = parse_method(parts[0])?
+    let target = parts[1].trim()
+
+    let qpos = target.find("?") ?? target.len()
+    let path = if qpos < target.len() { slice_str(target, 0, qpos) } else { target.clone() }
+    let raw_query = if qpos + 1 < target.len() { slice_str(target, qpos + 1, target.len()) } else { "" }
+    let query = parse_query_string(raw_query)
+
+    let headers: Map<str, str> = Map.new()
+    let i: u64 = 1
+    while i < lines.len() {
+        let line = lines[i].trim()
+        let colon = line.find(":") ?? line.len()
+        if colon < line.len() {
+            let k = to_lower_ascii(slice_str(line, 0, colon).trim())
+            let v = slice_str(line, colon + 1, line.len()).trim()
+            headers.insert(k, v)
+        }
+        i += 1
+    }
+
+    Request {
+        method
+        path
+        raw_query
+        headers
+        params: Map.new()
+        query
+        body
+    }
+}
+
+/// Serializes a `Response` into an HTTP/1.1 wire message with `Content-Length`.
+pub fn serialize_http_response(res: Response) -> str {
+    let out = std.bytes.Bytes.with_capacity(res.body.len() + 256)
+    out.push_str("HTTP/1.1 ${res.status} ${status_reason(res.status)}\r\n")
+    for k in res.headers.keys_view() {
+        if res.headers.lookup(k) is .Some(v) {
+            out.push_str("$k: $v\r\n")
+        }
+    }
+    if !res.headers.contains("content-length") {
+        out.push_str("content-length: ${res.body.len()}\r\n")
+    }
+    out.push_str("\r\n")
+    out.push_str(res.body)
+    out.to_str() ?? ""
+}
+
+/// Formats a structured single-line access log entry.
+pub fn format_access_log(req: Request, res: Response) -> str {
+    "${method_str(req.method)} ${req.path} -> ${res.status} (${res.body.len()}B)"
+}

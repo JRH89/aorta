@@ -1,0 +1,245 @@
+namespace aorta
+
+pub const VERSION: str = "1.0.0"
+
+pub struct AortaError {
+    pub message: str
+}
+
+@derive(Copy, Eq)
+pub enum Method {
+    Get
+    Post
+    Put
+    Patch
+    Delete
+    Options
+    Head
+}
+
+pub fn method_str(m: Method) -> str {
+    match m {
+        .Get => "GET"
+        .Post => "POST"
+        .Put => "PUT"
+        .Patch => "PATCH"
+        .Delete => "DELETE"
+        .Options => "OPTIONS"
+        .Head => "HEAD"
+    }
+}
+
+pub fn method_lower(m: Method) -> str {
+    match m {
+        .Get => "get"
+        .Post => "post"
+        .Put => "put"
+        .Patch => "patch"
+        .Delete => "delete"
+        .Options => "options"
+        .Head => "head"
+    }
+}
+
+pub fn parse_method(raw: str) -> Method fails { AortaError } {
+    let s = to_upper_ascii(raw.trim())
+    if s == "GET" { return .Get }
+    if s == "POST" { return .Post }
+    if s == "PUT" { return .Put }
+    if s == "PATCH" { return .Patch }
+    if s == "DELETE" { return .Delete }
+    if s == "OPTIONS" { return .Options }
+    if s == "HEAD" { return .Head }
+    fail AortaError { message: "unsupported HTTP method '$raw'" }
+}
+
+pub struct Request {
+    pub method: Method = .Get
+    pub path: str = "/"
+    pub raw_query: str = ""
+    pub headers: Map<str, str> = Map.new()
+    pub params: Map<str, str> = Map.new()
+    pub query: Map<str, str> = Map.new()
+    pub body: str = ""
+    pub client_ip: str = "127.0.0.1"
+}
+
+pub struct Response {
+    pub status: u64 = 200
+    pub headers: Map<str, str> = Map.new()
+    pub body: str = ""
+}
+
+pub struct RouteMeta {
+    pub summary: str = ""
+    pub description: str = ""
+    pub tag: str = "default"
+    pub response_type: str = "application/json"
+    pub deprecated: bool = false
+}
+
+pub struct RouteDef {
+    pub method: Method = .Get
+    pub pattern: str = "/"
+    pub handler_id: str = ""
+    pub meta: RouteMeta = RouteMeta {}
+}
+
+pub struct CorsConfig {
+    pub enabled: bool = false
+    pub allow_origin: str = "*"
+    pub allow_methods: str = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+    pub allow_headers: str = "Content-Type, Authorization, X-Request-Id"
+}
+
+pub struct AuthConfig {
+    pub enabled: bool = false
+    pub bearer_token: str = ""
+    pub exempt_prefixes: Vec<str> = ["/health", "/openapi.json", "/docs"]
+}
+
+pub struct AppConfig {
+    pub title: str = "Aorta API"
+    pub api_version: str = "1.0.0"
+    pub description: str = "HTTP API powered by aorta (pure Blood)"
+    pub server_url: str = "http://localhost:8080"
+    pub cors: CorsConfig = CorsConfig {}
+    pub auth: AuthConfig = AuthConfig {}
+    pub security_headers: bool = true
+    pub enable_openapi: bool = true
+}
+
+pub struct App {
+    pub config: AppConfig = AppConfig {}
+    pub routes: Vec<RouteDef> = []
+}
+
+/// Response builders
+pub fn res_text(status: u64, body: str) -> Response {
+    let h: Map<str, str> = Map.new()
+    h.insert("content-type", "text/plain; charset=utf-8")
+    Response { status, headers: h, body: body.clone() }
+}
+
+pub fn res_json(status: u64, json_body: str) -> Response {
+    let h: Map<str, str> = Map.new()
+    h.insert("content-type", "application/json; charset=utf-8")
+    Response { status, headers: h, body: json_body.clone() }
+}
+
+pub fn res_html(status: u64, html_body: str) -> Response {
+    let h: Map<str, str> = Map.new()
+    h.insert("content-type", "text/html; charset=utf-8")
+    Response { status, headers: h, body: html_body.clone() }
+}
+
+pub fn res_no_content() -> Response {
+    Response { status: 204, headers: Map.new(), body: "" }
+}
+
+pub fn res_error(status: u64, message: str) -> Response {
+    let buf = std.bytes.Bytes.with_capacity(message.len() + 64)
+    buf.push_str("{\"error\":")
+    std.json.push_str(mut buf, message)
+    buf.push_str(",\"status\":")
+    buf.push_u64(status)
+    buf.push_str("}")
+    res_json(status, buf.to_str() ?? "{\"error\":\"error\"}")
+}
+
+pub fn status_reason(code: u64) -> str {
+    if code == 200 { return "OK" }
+    if code == 201 { return "Created" }
+    if code == 204 { return "No Content" }
+    if code == 400 { return "Bad Request" }
+    if code == 401 { return "Unauthorized" }
+    if code == 403 { return "Forbidden" }
+    if code == 404 { return "Not Found" }
+    if code == 405 { return "Method Not Allowed" }
+    if code == 429 { return "Too Many Requests" }
+    if code == 500 { return "Internal Server Error" }
+    "Status"
+}
+
+pub fn to_lower_ascii(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b >= 65 && b <= 90 { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub fn to_upper_ascii(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b >= 97 && b <= 122 { out.push_byte(b - 32) } else { out.push_byte(b) }
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub fn slice_str(s: str, start: u64, end: u64) -> str {
+    let bytes = std.bytes.of_str(s)
+    let lo = std.num.min(start, bytes.len())
+    let hi = std.num.min(end, bytes.len())
+    if lo >= hi { return "" }
+    let out = std.bytes.Bytes.with_capacity(hi - lo)
+    out.push_bytes(bytes.view_of()[lo..hi])
+    out.to_str() ?? ""
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 { return .Some(b - 48) }
+    if b >= 65 && b <= 70 { return .Some(b - 55) }
+    if b >= 97 && b <= 102 { return .Some(b - 87) }
+    .None
+}
+
+/// Decodes `%XX` and `+` in URL query keys/values.
+pub fn url_decode(s: str) -> str {
+    let bytes = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == 43 {
+            out.push_byte(32)
+            i += 1
+        } else if b == 37 && i + 2 < bytes.len() {
+            if hex_val(bytes[i + 1]) is .Some(hi) {
+                if hex_val(bytes[i + 2]) is .Some(lo) {
+                    out.push_byte(hi * 16 + lo)
+                    i += 3
+                    continue
+                }
+            }
+            out.push_byte(b)
+            i += 1
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Parses a URL query string (`a=1&b=hello%20world`) into a Map.
+pub fn parse_query_string(raw: str) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    if raw.trim().is_empty() { return m }
+    for pair in raw.split("&") {
+        if pair.is_empty() { continue }
+        let eq = pair.find("=") ?? pair.len()
+        if eq < pair.len() {
+            let k = url_decode(slice_str(pair, 0, eq))
+            let v = url_decode(slice_str(pair, eq + 1, pair.len()))
+            m.insert(k, v)
+        } else {
+            m.insert(url_decode(pair), "")
+        }
+    }
+    m
+}

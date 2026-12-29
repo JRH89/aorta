@@ -1,0 +1,89 @@
+namespace aorta
+
+test "pattern matching supports static, :param, and *wildcard routes" {
+    let m1 = match_pattern("/api/v1/packages/:name", "/api/v1/packages/lancet")
+    assert(m1.is_some())
+    if m1 is .Some(p) {
+        assert((p.lookup("name") ?? "") == "lancet")
+    }
+
+    let m2 = match_pattern("/static/*filepath", "/static/assets/img/logo.svg")
+    assert(m2.is_some())
+    if m2 is .Some(p) {
+        assert((p.lookup("filepath") ?? "") == "assets/img/logo.svg")
+    }
+
+    assert(match_pattern("/api/v1/packages/:name", "/api/v1/other").is_none())
+}
+
+test "query string parsing and URL decoding" {
+    let q = parse_query_string("q=blood%20lang&page=2&tag=dev+tools")
+    assert((q.lookup("q") ?? "") == "blood lang")
+    assert((q.lookup("page") ?? "") == "2")
+    assert((q.lookup("tag") ?? "") == "dev tools")
+}
+
+test "dispatch handles 200, 405 Method Not Allowed, 404, and CORS preflight" {
+    let app = demo_app()
+
+    let r1 = dispatch(app, Request { method: .Get, path: "/api/v1/packages/ekg" }, demo_handler)
+    assert(r1.status == 200)
+    assert(r1.body.contains("\"name\":\"ekg\""))
+    assert((r1.headers.lookup("x-powered-by") ?? "") == "aorta/$VERSION")
+    assert((r1.headers.lookup("access-control-allow-origin") ?? "") == "*")
+
+    let r405 = dispatch(app, Request { method: .Put, path: "/api/v1/packages/ekg" }, demo_handler)
+    assert(r405.status == 405)
+    assert((r405.headers.lookup("allow") ?? "").contains("GET"))
+
+    let r404 = dispatch(app, Request { method: .Get, path: "/nope" }, demo_handler)
+    assert(r404.status == 404)
+
+    let opt = dispatch(app, Request { method: .Options, path: "/api/v1/packages" }, demo_handler)
+    assert(opt.status == 204)
+}
+
+test "bearer auth middleware protects routes while exempting /health" {
+    let app = demo_app()
+    app.config.auth = AuthConfig { enabled: true, bearer_token: "secret-123" }
+
+    let ok_health = dispatch(app, Request { method: .Get, path: "/health" }, demo_handler)
+    assert(ok_health.status == 200)
+
+    let denied = dispatch(app, Request { method: .Get, path: "/api/v1/packages" }, demo_handler)
+    assert(denied.status == 401)
+
+    let h: Map<str, str> = Map.new()
+    h.insert("authorization", "Bearer secret-123")
+    let allowed = dispatch(app, Request { method: .Get, path: "/api/v1/packages", headers: h }, demo_handler)
+    assert(allowed.status == 200)
+}
+
+test "HTTP/1.1 wire parser and serializer round-trip" {
+    let raw = "POST /api/v1/packages?dry=true HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n{\"name\":\"aorta\"}"
+    let req = (try parse_http_request(raw)).ok() ?? Request {}
+    assert(req.method == .Post)
+    assert(req.path == "/api/v1/packages")
+    assert((req.query.lookup("dry") ?? "") == "true")
+    assert(req.body == "{\"name\":\"aorta\"}")
+
+    let app = demo_app()
+    let res = dispatch(app, req, demo_handler)
+    let wire = serialize_http_response(res)
+    assert(wire.starts_with("HTTP/1.1 201 Created\r\n"))
+    assert(wire.contains("content-length:"))
+    assert(wire.contains("\"published\":true"))
+}
+
+test "OpenAPI 3.1 JSON and interactive /docs HTML generation" {
+    let app = demo_app()
+    let oa = dispatch(app, Request { method: .Get, path: "/openapi.json" }, demo_handler)
+    assert(oa.status == 200)
+    assert(oa.body.contains("\"openapi\": \"3.1.0\""))
+    assert(oa.body.contains("/api/v1/packages/{name}"))
+
+    let docs = dispatch(app, Request { method: .Get, path: "/docs" }, demo_handler)
+    assert(docs.status == 200)
+    assert(docs.body.contains("<!doctype html>"))
+    assert(docs.body.contains("OpenAPI 3.1 JSON"))
+}
